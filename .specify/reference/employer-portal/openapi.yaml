@@ -1,0 +1,1218 @@
+openapi: 3.1.0
+
+info:
+  title: Beyond Bank Salary Packaging API
+  version: 1.2.0
+  description: |
+    Contract-first API for Beyond Bank's salary packaging platform.
+    Serves Public Benevolent Institutions (PBIs) and Health Promotion Charities,
+    enforcing ATO FBT caps for everyday living ($9,010) and meal entertainment ($2,650).
+
+    **FBT Cap Rules (ATO)**
+    - PBI everyday living cap: $9,010 per FBT year
+    - Meal entertainment cap: $2,650 per FBT year
+    - FBT year runs 1 April – 31 March
+
+  contact:
+    name: Beyond Bank Platform Team
+    email: platform@beyondbank.com.au
+  license:
+    name: Internal Use Only
+
+servers:
+  - url: https://api.beyondbank.com.au/salary-packaging/v1
+    description: Production
+  - url: https://api-staging.beyondbank.com.au/salary-packaging/v1
+    description: Staging
+  - url: http://localhost:4010
+    description: Prism mock server (contract-first local dev)
+
+tags:
+  - name: Transactions
+    description: Packaging card transaction operations
+  - name: FBT Balances
+    description: ATO FBT cap balance and utilisation
+  - name: Entitlements
+    description: Employee packaging entitlement profiles
+
+# ─────────────────────────────────────────────
+# PATHS
+# ─────────────────────────────────────────────
+paths:
+
+  # ── /card-transactions ──────────────────────
+  /card-transactions:
+    get:
+      tags: [Transactions]
+      operationId: listCardTransactions
+      summary: List packaging card transactions
+      description: |
+        Returns a paginated list of packaging card transactions for an employee.
+        Transactions are categorised as `everyday_living` or `meal_entertainment`
+        to support FBT cap tracking per ATO rules.
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIdQuery'
+        - $ref: '#/components/parameters/FbtYearQuery'
+        - name: category
+          in: query
+          description: Filter by FBT expense category
+          required: false
+          schema:
+            $ref: '#/components/schemas/FbtCategory'
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, approved, declined, reversed]
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Paginated list of transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardTransactionList'
+              example:
+                page: 1
+                page_size: 20
+                total_count: 2
+                items:
+                  - transaction_id: "txn_9Kx2mLpQrT"
+                    employee_id: "emp_00482"
+                    card_id: "card_BB2024_00482"
+                    amount: 145.50
+                    currency: "AUD"
+                    category: "everyday_living"
+                    merchant_name: "Woolworths Supermarkets"
+                    merchant_category_code: "5411"
+                    status: "approved"
+                    transaction_date: "2024-11-15T09:22:00+11:00"
+                    fbt_year: "2024-25"
+                    running_cap_used: 3245.50
+                    cap_remaining: 5764.50
+                  - transaction_id: "txn_7Zq8nMwRvU"
+                    employee_id: "emp_00482"
+                    card_id: "card_BB2024_00482"
+                    amount: 88.00
+                    currency: "AUD"
+                    category: "meal_entertainment"
+                    merchant_name: "The Grill Collective"
+                    merchant_category_code: "5812"
+                    status: "approved"
+                    transaction_date: "2024-11-12T19:45:00+11:00"
+                    fbt_year: "2024-25"
+                    running_cap_used: 980.00
+                    cap_remaining: 1670.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Transactions]
+      operationId: createCardTransaction
+      summary: Submit a packaging card transaction
+      description: |
+        Submits a new packaging card transaction. The FBT rules engine validates
+        the transaction against the applicable ATO cap before approval.
+
+        **Cap enforcement:**
+        - If `amount + running_cap_used > cap_limit`, returns `422 FBT_CAP_EXCEEDED`.
+        - Cap limits are read from the canonical FBT rules engine — not duplicated here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardTransactionRequest'
+            example:
+              employee_id: "emp_00482"
+              card_id: "card_BB2024_00482"
+              amount: 200.00
+              currency: "AUD"
+              category: "everyday_living"
+              merchant_name: "Coles Supermarkets"
+              merchant_category_code: "5411"
+              transaction_date: "2024-11-20T11:05:00+11:00"
+              fbt_year: "2024-25"
+              reference: "POS-20241120-88821"
+      responses:
+        '201':
+          description: Transaction approved and created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardTransaction'
+              example:
+                transaction_id: "txn_4Rp1kNwBcY"
+                employee_id: "emp_00482"
+                card_id: "card_BB2024_00482"
+                amount: 200.00
+                currency: "AUD"
+                category: "everyday_living"
+                merchant_name: "Coles Supermarkets"
+                merchant_category_code: "5411"
+                status: "approved"
+                transaction_date: "2024-11-20T11:05:00+11:00"
+                fbt_year: "2024-25"
+                running_cap_used: 3445.50
+                cap_remaining: 5564.50
+        '422':
+          description: FBT cap exceeded — transaction rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FbtCapError'
+              example:
+                error_code: "FBT_CAP_EXCEEDED"
+                message: "Transaction would exceed the ATO everyday living cap of $9,010 for FBT year 2024-25."
+                details:
+                  employee_id: "emp_00482"
+                  category: "everyday_living"
+                  cap_limit: 9010.00
+                  cap_used: 8950.00
+                  cap_remaining: 60.00
+                  transaction_amount: 200.00
+                  shortfall: 140.00
+                  fbt_year: "2024-25"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /card-transactions/{transaction_id}:
+    get:
+      tags: [Transactions]
+      operationId: getCardTransaction
+      summary: Retrieve a single transaction
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "txn_9Kx2mLpQrT"
+      responses:
+        '200':
+          description: Transaction detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardTransaction'
+              example:
+                transaction_id: "txn_9Kx2mLpQrT"
+                employee_id: "emp_00482"
+                card_id: "card_BB2024_00482"
+                amount: 145.50
+                currency: "AUD"
+                category: "everyday_living"
+                merchant_name: "Woolworths Supermarkets"
+                merchant_category_code: "5411"
+                status: "approved"
+                transaction_date: "2024-11-15T09:22:00+11:00"
+                fbt_year: "2024-25"
+                running_cap_used: 3245.50
+                cap_remaining: 5764.50
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── /fbt-balance ─────────────────────────────
+  /fbt-balance:
+    get:
+      tags: [FBT Balances]
+      operationId: getFbtBalance
+      summary: Get FBT cap balance for an employee
+      description: |
+        Returns current FBT cap utilisation for both expense categories for a
+        given employee and FBT year. This endpoint is the **single source of truth**
+        for cap enforcement — all services must call here rather than implement
+        their own cap logic.
+
+        Cap limits per ATO (subject to legislative change):
+        | Category | Cap |
+        |---|---|
+        | PBI everyday living | $9,010 |
+        | Meal entertainment | $2,650 |
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIdQuery'
+        - $ref: '#/components/parameters/FbtYearQuery'
+      responses:
+        '200':
+          description: FBT balance summary for the employee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FbtBalance'
+              example:
+                employee_id: "emp_00482"
+                fbt_year: "2024-25"
+                fbt_year_start: "2024-04-01"
+                fbt_year_end: "2025-03-31"
+                everyday_living:
+                  cap_limit: 9010.00
+                  cap_used: 3245.50
+                  cap_remaining: 5764.50
+                  percent_used: 36.02
+                  status: "within_cap"
+                meal_entertainment:
+                  cap_limit: 2650.00
+                  cap_used: 980.00
+                  cap_remaining: 1670.00
+                  percent_used: 36.98
+                  status: "within_cap"
+                last_updated: "2024-11-15T09:22:00+11:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /fbt-balance/validate:
+    post:
+      tags: [FBT Balances]
+      operationId: validateFbtTransaction
+      summary: Pre-validate a transaction against FBT cap
+      description: |
+        Dry-run check — validates whether a proposed transaction would exceed the
+        ATO FBT cap without creating any transaction record. Use this before
+        calling `POST /card-transactions` to provide real-time feedback in the
+        employer portal UI.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FbtValidationRequest'
+            example:
+              employee_id: "emp_00482"
+              category: "everyday_living"
+              amount: 200.00
+              fbt_year: "2024-25"
+      responses:
+        '200':
+          description: Validation result (does not create a transaction)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FbtValidationResult'
+              examples:
+                within_cap:
+                  summary: Transaction within cap
+                  value:
+                    employee_id: "emp_00482"
+                    category: "everyday_living"
+                    amount: 200.00
+                    fbt_year: "2024-25"
+                    cap_limit: 9010.00
+                    cap_used: 3245.50
+                    cap_remaining: 5764.50
+                    would_exceed: false
+                    projected_cap_used: 3445.50
+                    projected_cap_remaining: 5564.50
+                exceeds_cap:
+                  summary: Transaction would exceed cap
+                  value:
+                    employee_id: "emp_00482"
+                    category: "everyday_living"
+                    amount: 200.00
+                    fbt_year: "2024-25"
+                    cap_limit: 9010.00
+                    cap_used: 8950.00
+                    cap_remaining: 60.00
+                    would_exceed: true
+                    projected_cap_used: 9150.00
+                    projected_cap_remaining: -140.00
+                    max_allowable_amount: 60.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /fbt-balance/commit:
+    post:
+      tags: [FBT Balances]
+      operationId: commitFbtTransaction
+      summary: Record a committed transaction against the FBT cap
+      description: |
+        Records the spend of an already-approved transaction against the
+        employee's FBT cap — the write counterpart to `POST /fbt-balance/validate`.
+        The FBT Rules Engine is the single source of truth for cap utilisation;
+        consuming services (e.g. the packaging card API) call this endpoint after
+        persisting a transaction so the engine's balance reflects the spend.
+
+        **Idempotent.** `transaction_id` is the idempotency key. Re-submitting an
+        identical request returns `200` with the original result and does not
+        double-count the spend. Submitting the same `transaction_id` with
+        different details returns `409`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FbtCommitRequest'
+            example:
+              transaction_id: "txn_4Rp1kNwBcY"
+              employee_id: "emp_00482"
+              category: "everyday_living"
+              amount: 200.00
+              fbt_year: "2024-25"
+      responses:
+        '200':
+          description: Spend recorded (or idempotent replay of a prior commit)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FbtCommitResult'
+              example:
+                transaction_id: "txn_4Rp1kNwBcY"
+                employee_id: "emp_00482"
+                category: "everyday_living"
+                fbt_year: "2024-25"
+                amount: 200.00
+                cap_limit: 9010.00
+                cap_used: 3445.50
+                cap_remaining: 5564.50
+                status: "within_cap"
+                committed: true
+        '409':
+          description: transaction_id already committed with conflicting details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error_code: "COMMIT_CONFLICT"
+                message: "transaction_id txn_4Rp1kNwBcY was already committed with different details."
+        '422':
+          description: FBT cap exceeded — spend not recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FbtCapError'
+              example:
+                error_code: "FBT_CAP_EXCEEDED"
+                message: "Transaction would exceed the ATO everyday living cap of $9,010 for FBT year 2024-25."
+                details:
+                  employee_id: "emp_00482"
+                  category: "everyday_living"
+                  cap_limit: 9010.00
+                  cap_used: 8950.00
+                  cap_remaining: 60.00
+                  transaction_amount: 200.00
+                  shortfall: 140.00
+                  fbt_year: "2024-25"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── /employee-entitlements ───────────────────
+  /employee-entitlements:
+    get:
+      tags: [Entitlements]
+      operationId: listEmployeeEntitlements
+      summary: List employee entitlement profiles
+      description: |
+        Returns packaging entitlement profiles for employees of an employer.
+        Entitlements define which FBT categories an employee may use and their
+        applicable caps based on the employer's charity classification.
+      parameters:
+        - name: employer_id
+          in: query
+          required: true
+          description: Employer ABN or Beyond Bank employer reference
+          schema:
+            type: string
+            example: "ORG_88421"
+        - name: active_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: List of employee entitlement profiles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitlementList'
+              example:
+                page: 1
+                page_size: 20
+                total_count: 2
+                items:
+                  - employee_id: "emp_00482"
+                    employer_id: "ORG_88421"
+                    full_name: "Sarah Nguyen"
+                    employer_name: "Riverdale Community Health"
+                    charity_type: "PBI"
+                    packaging_status: "active"
+                    card_id: "card_BB2024_00482"
+                    entitlements:
+                      - category: "everyday_living"
+                        cap_limit: 9010.00
+                        enabled: true
+                      - category: "meal_entertainment"
+                        cap_limit: 2650.00
+                        enabled: true
+                    fbt_year: "2024-25"
+                    commenced_date: "2023-07-01"
+                  - employee_id: "emp_00519"
+                    employer_id: "ORG_88421"
+                    full_name: "Marcus Webb"
+                    employer_name: "Riverdale Community Health"
+                    charity_type: "PBI"
+                    packaging_status: "active"
+                    card_id: "card_BB2024_00519"
+                    entitlements:
+                      - category: "everyday_living"
+                        cap_limit: 9010.00
+                        enabled: true
+                      - category: "meal_entertainment"
+                        cap_limit: 2650.00
+                        enabled: false
+                    fbt_year: "2024-25"
+                    commenced_date: "2024-01-15"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /employee-entitlements/{employee_id}:
+    get:
+      tags: [Entitlements]
+      operationId: getEmployeeEntitlement
+      summary: Get a single employee's entitlement profile
+      parameters:
+        - name: employee_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "emp_00482"
+      responses:
+        '200':
+          description: Employee entitlement profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entitlement'
+              example:
+                employee_id: "emp_00482"
+                employer_id: "ORG_88421"
+                full_name: "Sarah Nguyen"
+                employer_name: "Riverdale Community Health"
+                charity_type: "PBI"
+                packaging_status: "active"
+                card_id: "card_BB2024_00482"
+                entitlements:
+                  - category: "everyday_living"
+                    cap_limit: 9010.00
+                    enabled: true
+                  - category: "meal_entertainment"
+                    cap_limit: 2650.00
+                    enabled: true
+                fbt_year: "2024-25"
+                commenced_date: "2023-07-01"
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    patch:
+      tags: [Entitlements]
+      operationId: updateEmployeeEntitlement
+      summary: Update an employee's entitlement profile
+      description: |
+        Partially updates an employee's entitlement — for example, enabling or
+        disabling a packaging category, or updating following an employer
+        re-classification.
+      parameters:
+        - name: employee_id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "emp_00519"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntitlementUpdateRequest'
+            example:
+              entitlements:
+                - category: "meal_entertainment"
+                  enabled: true
+              packaging_status: "active"
+      responses:
+        '200':
+          description: Updated entitlement profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entitlement'
+              example:
+                employee_id: "emp_00519"
+                employer_id: "ORG_88421"
+                full_name: "Marcus Webb"
+                employer_name: "Riverdale Community Health"
+                charity_type: "PBI"
+                packaging_status: "active"
+                card_id: "card_BB2024_00519"
+                entitlements:
+                  - category: "everyday_living"
+                    cap_limit: 9010.00
+                    enabled: true
+                  - category: "meal_entertainment"
+                    cap_limit: 2650.00
+                    enabled: true
+                fbt_year: "2024-25"
+                commenced_date: "2024-01-15"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+# ─────────────────────────────────────────────
+# COMPONENTS
+# ─────────────────────────────────────────────
+components:
+
+  # ── Parameters ───────────────────────────────
+  parameters:
+    EmployeeIdQuery:
+      name: employee_id
+      in: query
+      required: true
+      description: Beyond Bank employee reference identifier
+      schema:
+        type: string
+        example: "emp_00482"
+
+    FbtYearQuery:
+      name: fbt_year
+      in: query
+      required: false
+      description: FBT year in format YYYY-YY (e.g. 2024-25). Defaults to current FBT year.
+      schema:
+        type: string
+        pattern: '^\d{4}-\d{2}$'
+        example: "2024-25"
+
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    PageSizeQuery:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  # ── Schemas ──────────────────────────────────
+  schemas:
+
+    FbtCategory:
+      type: string
+      enum:
+        - everyday_living
+        - meal_entertainment
+      description: |
+        ATO FBT expense category.
+        - `everyday_living`: capped at $9,010 for PBIs
+        - `meal_entertainment`: capped at $2,650
+
+    CardTransaction:
+      type: object
+      required:
+        - transaction_id
+        - employee_id
+        - card_id
+        - amount
+        - currency
+        - category
+        - status
+        - transaction_date
+        - fbt_year
+        - running_cap_used
+        - cap_remaining
+      properties:
+        transaction_id:
+          type: string
+          description: Unique transaction identifier
+          example: "txn_9Kx2mLpQrT"
+        employee_id:
+          type: string
+          example: "emp_00482"
+        card_id:
+          type: string
+          example: "card_BB2024_00482"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          example: 145.50
+        currency:
+          type: string
+          enum: [AUD]
+          default: AUD
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        merchant_name:
+          type: string
+          example: "Woolworths Supermarkets"
+        merchant_category_code:
+          type: string
+          description: ISO 18245 MCC
+          example: "5411"
+        status:
+          type: string
+          enum: [pending, approved, declined, reversed]
+        transaction_date:
+          type: string
+          format: date-time
+          example: "2024-11-15T09:22:00+11:00"
+        fbt_year:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: "2024-25"
+        running_cap_used:
+          type: number
+          format: float
+          description: Total cap used in this category after this transaction
+          example: 3245.50
+        cap_remaining:
+          type: number
+          format: float
+          description: Remaining cap in this category after this transaction
+          example: 5764.50
+        reference:
+          type: string
+          description: Optional merchant or POS reference
+          example: "POS-20241120-88821"
+
+    CardTransactionRequest:
+      type: object
+      required:
+        - employee_id
+        - card_id
+        - amount
+        - currency
+        - category
+        - transaction_date
+        - fbt_year
+      properties:
+        employee_id:
+          type: string
+          example: "emp_00482"
+        card_id:
+          type: string
+          example: "card_BB2024_00482"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          example: 200.00
+        currency:
+          type: string
+          enum: [AUD]
+          default: AUD
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        merchant_name:
+          type: string
+          example: "Coles Supermarkets"
+        merchant_category_code:
+          type: string
+          example: "5411"
+        transaction_date:
+          type: string
+          format: date-time
+          example: "2024-11-20T11:05:00+11:00"
+        fbt_year:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: "2024-25"
+        reference:
+          type: string
+          example: "POS-20241120-88821"
+
+    CardTransactionList:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        page_size:
+          type: integer
+          example: 20
+        total_count:
+          type: integer
+          example: 2
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardTransaction'
+
+    FbtCapSummary:
+      type: object
+      required:
+        - cap_limit
+        - cap_used
+        - cap_remaining
+        - percent_used
+        - status
+      properties:
+        cap_limit:
+          type: number
+          format: float
+          example: 9010.00
+        cap_used:
+          type: number
+          format: float
+          example: 3245.50
+        cap_remaining:
+          type: number
+          format: float
+          example: 5764.50
+        percent_used:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 100
+          example: 36.02
+        status:
+          type: string
+          enum: [within_cap, near_cap, cap_reached, cap_exceeded]
+          description: |
+            - `within_cap`: < 80% utilised
+            - `near_cap`: 80–99% utilised
+            - `cap_reached`: exactly at limit
+            - `cap_exceeded`: over limit (error state)
+
+    FbtBalance:
+      type: object
+      required:
+        - employee_id
+        - fbt_year
+        - everyday_living
+        - meal_entertainment
+        - last_updated
+      properties:
+        employee_id:
+          type: string
+          example: "emp_00482"
+        fbt_year:
+          type: string
+          example: "2024-25"
+        fbt_year_start:
+          type: string
+          format: date
+          example: "2024-04-01"
+        fbt_year_end:
+          type: string
+          format: date
+          example: "2025-03-31"
+        everyday_living:
+          $ref: '#/components/schemas/FbtCapSummary'
+        meal_entertainment:
+          $ref: '#/components/schemas/FbtCapSummary'
+        last_updated:
+          type: string
+          format: date-time
+          example: "2024-11-15T09:22:00+11:00"
+
+    FbtValidationRequest:
+      type: object
+      required:
+        - employee_id
+        - category
+        - amount
+        - fbt_year
+      properties:
+        employee_id:
+          type: string
+          example: "emp_00482"
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          example: 200.00
+        fbt_year:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: "2024-25"
+
+    FbtValidationResult:
+      type: object
+      required:
+        - employee_id
+        - category
+        - amount
+        - fbt_year
+        - cap_limit
+        - cap_used
+        - cap_remaining
+        - would_exceed
+        - projected_cap_used
+        - projected_cap_remaining
+      properties:
+        employee_id:
+          type: string
+          example: "emp_00482"
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        amount:
+          type: number
+          format: float
+          example: 200.00
+        fbt_year:
+          type: string
+          example: "2024-25"
+        cap_limit:
+          type: number
+          format: float
+          example: 9010.00
+        cap_used:
+          type: number
+          format: float
+          example: 3245.50
+        cap_remaining:
+          type: number
+          format: float
+          example: 5764.50
+        would_exceed:
+          type: boolean
+          example: false
+        projected_cap_used:
+          type: number
+          format: float
+          example: 3445.50
+        projected_cap_remaining:
+          type: number
+          format: float
+          description: Negative if would_exceed is true
+          example: 5564.50
+        max_allowable_amount:
+          type: [number, "null"]
+          format: float
+          description: Present only when would_exceed is true. Maximum amount that would not exceed the cap.
+          example: 60.00
+
+    FbtCommitRequest:
+      type: object
+      required:
+        - transaction_id
+        - employee_id
+        - category
+        - amount
+        - fbt_year
+      properties:
+        transaction_id:
+          type: string
+          description: Idempotency key. Identifies the already-persisted transaction whose spend is being recorded.
+          example: "txn_4Rp1kNwBcY"
+        employee_id:
+          type: string
+          example: "emp_00482"
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          example: 200.00
+        fbt_year:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: "2024-25"
+
+    FbtCommitResult:
+      type: object
+      required:
+        - transaction_id
+        - employee_id
+        - category
+        - fbt_year
+        - amount
+        - cap_limit
+        - cap_used
+        - cap_remaining
+        - status
+        - committed
+      properties:
+        transaction_id:
+          type: string
+          example: "txn_4Rp1kNwBcY"
+        employee_id:
+          type: string
+          example: "emp_00482"
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        fbt_year:
+          type: string
+          example: "2024-25"
+        amount:
+          type: number
+          format: float
+          example: 200.00
+        cap_limit:
+          type: number
+          format: float
+          example: 9010.00
+        cap_used:
+          type: number
+          format: float
+          description: Cap utilisation after this spend is recorded.
+          example: 3445.50
+        cap_remaining:
+          type: number
+          format: float
+          example: 5564.50
+        status:
+          type: string
+          enum: [within_cap, near_cap, cap_reached, cap_exceeded]
+          description: Cap status after recording the spend.
+          example: "within_cap"
+        committed:
+          type: boolean
+          description: True when the spend was recorded by this request; false on an idempotent replay where it was already recorded.
+          example: true
+
+    EntitlementCategory:
+      type: object
+      required:
+        - category
+        - cap_limit
+        - enabled
+      properties:
+        category:
+          $ref: '#/components/schemas/FbtCategory'
+        cap_limit:
+          type: number
+          format: float
+          description: ATO cap applicable to this employee for this category
+          example: 9010.00
+        enabled:
+          type: boolean
+          description: Whether the employee is permitted to use this category
+          example: true
+
+    Entitlement:
+      type: object
+      required:
+        - employee_id
+        - employer_id
+        - full_name
+        - charity_type
+        - packaging_status
+        - entitlements
+        - fbt_year
+      properties:
+        employee_id:
+          type: string
+          example: "emp_00482"
+        employer_id:
+          type: string
+          example: "ORG_88421"
+        full_name:
+          type: string
+          example: "Sarah Nguyen"
+        employer_name:
+          type: string
+          example: "Riverdale Community Health"
+        charity_type:
+          type: string
+          enum: [PBI, HPC]
+          description: |
+            ATO charity classification:
+            - `PBI`: Public Benevolent Institution — everyday living cap $9,010
+            - `HPC`: Health Promotion Charity — same caps apply
+        packaging_status:
+          type: string
+          enum: [active, suspended, terminated, pending_activation]
+        card_id:
+          type: string
+          example: "card_BB2024_00482"
+        entitlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntitlementCategory'
+          minItems: 1
+        fbt_year:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: "2024-25"
+        commenced_date:
+          type: string
+          format: date
+          example: "2023-07-01"
+
+    EntitlementList:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        page_size:
+          type: integer
+          example: 20
+        total_count:
+          type: integer
+          example: 2
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entitlement'
+
+    EntitlementUpdateRequest:
+      type: object
+      properties:
+        packaging_status:
+          type: string
+          enum: [active, suspended, terminated, pending_activation]
+        entitlements:
+          type: array
+          items:
+            type: object
+            required: [category, enabled]
+            properties:
+              category:
+                $ref: '#/components/schemas/FbtCategory'
+              enabled:
+                type: boolean
+
+    FbtCapError:
+      type: object
+      required:
+        - error_code
+        - message
+        - details
+      properties:
+        error_code:
+          type: string
+          enum: [FBT_CAP_EXCEEDED]
+          example: "FBT_CAP_EXCEEDED"
+        message:
+          type: string
+          example: "Transaction would exceed the ATO everyday living cap of $9,010 for FBT year 2024-25."
+        details:
+          type: object
+          properties:
+            employee_id:
+              type: string
+            category:
+              $ref: '#/components/schemas/FbtCategory'
+            cap_limit:
+              type: number
+              format: float
+            cap_used:
+              type: number
+              format: float
+            cap_remaining:
+              type: number
+              format: float
+            transaction_amount:
+              type: number
+              format: float
+            shortfall:
+              type: number
+              format: float
+              description: Amount by which the transaction exceeds the remaining cap
+            fbt_year:
+              type: string
+
+    ErrorResponse:
+      type: object
+      required:
+        - error_code
+        - message
+      properties:
+        error_code:
+          type: string
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          example: "One or more request fields are invalid."
+        field_errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+          example:
+            - field: "amount"
+              message: "Must be greater than 0"
+
+  # ── Responses ────────────────────────────────
+  responses:
+    BadRequest:
+      description: Invalid request parameters or body
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error_code: "VALIDATION_ERROR"
+            message: "One or more request fields are invalid."
+            field_errors:
+              - field: "amount"
+                message: "Must be greater than 0"
+
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error_code: "UNAUTHORIZED"
+            message: "Bearer token is missing or has expired."
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error_code: "NOT_FOUND"
+            message: "The requested resource could not be found."
+
+  # ── Security Schemes ─────────────────────────
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by Beyond Bank Identity Provider (OAuth 2.0 client credentials flow for service accounts)
+
+security:
+  - BearerAuth: []
