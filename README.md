@@ -29,11 +29,18 @@ source of truth. Point the portal at either backend via env (no code change):
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `http://localhost:4010` | Prism mock (`bb-salary-packaging-specs`: `npm run mock`) **or** the live `packaging-card-api` |
 | `VITE_API_TOKEN` | `local-dev-token` | Bearer token sent with every request (local accepts any non-empty token) |
+| `VITE_DEFAULT_EMPLOYER_ID` | `ORG_88421` | Employer whose roster populates the employee picker — not a cap rule, only which employer's employees are listed |
 
 ## Features
 
 - **Dashboard** — cap balance, entitlements, and transactions, each with explicit
   loading / empty / error / success states.
+- **Employee picker & name display** — choose an employee from the employer's roster (with a
+  manual employee-ID fallback when the list is empty/unavailable); the employee and employer
+  **names** are shown, falling back to the identifier when a name is absent.
+- **Cap-usage bars** — each category shows a progress bar that turns **near-cap** (≥80%) then
+  **cap-reached** (≥100%), conveyed by colour **and** an accessible label. These thresholds are
+  display cues only — the service remains the cap authority (no cap rules live in the portal).
 - **Submit transaction** — validates input (amount > 0, required fields); shows the approved
   result, or a **cap-exceeded** message with limit / used / remaining / amount / shortfall / FBT year.
 - **Edit entitlements** — change packaging status and toggle categories; sends only changed fields.

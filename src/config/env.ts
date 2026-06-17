@@ -6,9 +6,15 @@
 export interface ApiConfig {
   readonly baseUrl: string
   readonly token: string
+  /**
+   * Employer whose roster populates the employee picker. Not a cap rule — it
+   * only decides which employer's employees are listed. Configurable via env.
+   */
+  readonly defaultEmployerId: string
 }
 
 export const apiConfig: ApiConfig = {
   baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4010',
   token: import.meta.env.VITE_API_TOKEN ?? 'local-dev-token',
+  defaultEmployerId: import.meta.env.VITE_DEFAULT_EMPLOYER_ID ?? 'ORG_88421',
 }
