@@ -1,11 +1,14 @@
 import { useCallback, useState } from 'react'
 import { apiClient } from '../api/client'
+import { apiConfig } from '../config/env'
 import { useAsync } from '../hooks/useAsync'
 import { StatePanel } from '../components/StatePanel'
 import { TransactionsList } from '../components/TransactionsList'
 import { BalanceSummary } from '../components/BalanceSummary'
 import { EntitlementsPanel } from '../components/EntitlementsPanel'
 import { SubmitTransactionForm } from '../components/SubmitTransactionForm'
+import { EmployeePicker } from '../components/EmployeePicker'
+import { employeeLabel, employerLabel } from '../format/employee'
 
 const DEFAULT_EMPLOYEE = 'EMP001'
 const DEFAULT_FBT_YEAR = '2026-27'
@@ -20,17 +23,24 @@ export function Dashboard() {
     useCallback(() => apiClient.getEntitlement(employeeId), [employeeId]),
   )
 
+  const profile = entitlement.data
+
   return (
     <div>
       <div className="card">
-        <div className="field">
-          <label htmlFor="dash-employee">Employee</label>
-          <input
-            id="dash-employee"
-            value={employeeId}
-            onChange={(e) => setEmployeeId(e.target.value)}
-          />
-        </div>
+        {profile && (
+          <div className="employee-header">
+            <span className="name">{employeeLabel(profile)}</span>
+            <span className="meta">
+              {profile.employee_id} · {employerLabel(profile)}
+            </span>
+          </div>
+        )}
+        <EmployeePicker
+          employerId={apiConfig.defaultEmployerId}
+          value={employeeId}
+          onChange={setEmployeeId}
+        />
       </div>
 
       <div className="grid">

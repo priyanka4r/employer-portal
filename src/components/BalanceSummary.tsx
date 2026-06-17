@@ -1,6 +1,7 @@
 import type { CardTransaction, Entitlement } from '../api/types'
 import { formatAud } from '../format/money'
 import { formatFbtYear } from '../format/fbtYear'
+import { CapUsageBar } from './CapUsageBar'
 
 interface BalanceSummaryProps {
   entitlement: Entitlement
@@ -30,6 +31,7 @@ export function BalanceSummary({ entitlement, transactions }: BalanceSummaryProp
             <th scope="col">Limit</th>
             <th scope="col">Used</th>
             <th scope="col">Remaining</th>
+            <th scope="col">Usage</th>
           </tr>
         </thead>
         <tbody>
@@ -43,6 +45,9 @@ export function BalanceSummary({ entitlement, transactions }: BalanceSummaryProp
                 <td>{formatAud(cat.cap_limit)}</td>
                 <td>{formatAud(used)}</td>
                 <td>{formatAud(remaining)}</td>
+                <td>
+                  <CapUsageBar category={cat.category} used={used} capLimit={cat.cap_limit} />
+                </td>
               </tr>
             )
           })}

@@ -63,6 +63,24 @@ describe('Dashboard', () => {
     expect(postCalls.length).toBe(1)
   })
 
+  it('AC-001/AC-005: shows the employee name header and per-category cap-usage bars', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const u = String(url)
+        if (u.includes('/employee-entitlements/')) return json(200, entitlement())
+        if (u.includes('/card-transactions')) return json(200, list())
+        return json(404, {})
+      }),
+    )
+    render(<Dashboard />)
+    // Name header (full_name from the fixture) + the raw id alongside it.
+    await waitFor(() => expect(screen.getByText('Jordan Example')).toBeTruthy())
+    expect(screen.getByText(/EMP001 · Example PBI/)).toBeTruthy()
+    // One cap-usage bar per entitlement category (fixture has two).
+    expect(screen.getAllByRole('progressbar').length).toBe(2)
+  })
+
   it('AC-006: transactions panel shows the distinct unavailable message on 503', async () => {
     vi.stubGlobal(
       'fetch',

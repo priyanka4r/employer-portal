@@ -1,8 +1,11 @@
 import { useCallback, useState } from 'react'
 import { apiClient } from '../api/client'
+import { apiConfig } from '../config/env'
 import { useAsync } from '../hooks/useAsync'
 import { StatePanel } from '../components/StatePanel'
 import { EditEntitlementsForm } from '../components/EditEntitlementsForm'
+import { EmployeePicker } from '../components/EmployeePicker'
+import { employeeLabel, employerLabel } from '../format/employee'
 
 const DEFAULT_EMPLOYEE = 'EMP001'
 
@@ -12,13 +15,24 @@ export function EntitlementsAdmin() {
     useCallback(() => apiClient.getEntitlement(employeeId), [employeeId]),
   )
 
+  const profile = entitlement.data
+
   return (
     <div>
       <div className="card">
-        <div className="field">
-          <label htmlFor="ent-employee">Employee</label>
-          <input id="ent-employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} />
-        </div>
+        {profile && (
+          <div className="employee-header">
+            <span className="name">{employeeLabel(profile)}</span>
+            <span className="meta">
+              {profile.employee_id} · {employerLabel(profile)}
+            </span>
+          </div>
+        )}
+        <EmployeePicker
+          employerId={apiConfig.defaultEmployerId}
+          value={employeeId}
+          onChange={setEmployeeId}
+        />
       </div>
 
       <section className="card" aria-label="Edit entitlements">
